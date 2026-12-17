@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Cecil - Math Engine V6</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <style>
+    @keyframes breathingAura{0%,100%{opacity:.15}50%{opacity:.75}}
+    body{font-family:'Courier New',Courier,monospace;background:#050202;color:#e0d5d5;margin:0;padding:20px;min-height:100vh;box-sizing:border-box;position:relative}
+    body::before{content:"";position:absolute;inset:0;background:radial-gradient(circle at 50% 35%,#5a0707 0%,transparent 75%);pointer-events:none;animation:breathingAura 6s ease-in-out infinite}
+    .container{max-width:1200px;margin:0 auto;background:#140d0d;padding:30px;border:2px solid #801010;box-shadow:0 0 40px rgba(255,0,0,.25),inset 0 0 20px rgba(0,0,0,.8);position:relative}
+    h1{text-align:center;font-size:2.6em;letter-spacing:5px;color:#f33;text-shadow:0 0 10px rgba(255,0,0,.6);text-transform:uppercase;margin:0 0 25px;border-bottom:2px dashed #501010;padding-bottom:15px}
+    .grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.8fr);gap:30px;align-items:start}
+    @media(max-width:850px){.grid{grid-template-columns:minmax(0,1fr)}.container{padding:14px}h1{font-size:1.6em}}
+    .panel{background:#1c1212;padding:20px;border:1px solid #401515;margin-bottom:20px}
+    h3{color:#f55;text-transform:uppercase;margin-top:0;border-left:4px solid #f11;padding-left:10px}
+    label{display:block;margin:12px 0 5px;font-weight:bold;color:#b09595;font-size:.85em;text-transform:uppercase}
+    label.check{display:flex;gap:10px;align-items:center;color:#fa6;cursor:pointer}
+    input,select{width:100%;padding:9px;background:#0d0707;border:1px solid #602020;color:#fdd;font-family:inherit;box-sizing:border-box}
+    input[type=checkbox]{width:auto}
+    input:disabled{opacity:.4}
+    .token{display:flex;justify-content:space-between;align-items:center;gap:10px;background:#0d0707;border:1px solid #f33;padding:10px}
+    #tokenOutput{color:#0fc;font-weight:bold;user-select:all;word-break:break-all}
+    button{background:#3a0808;color:#fdd;border:1px solid #822;padding:6px 10px;cursor:pointer;font-family:inherit}
+    .stat{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid rgba(255,0,0,.15)}
+    .value{font-weight:bold;color:#f44;text-align:right}
+    .chart{position:relative;height:340px}
+    #error{color:#fa0;font-weight:bold;margin-bottom:15px}
+    table{width:100%;border-collapse:collapse;font-size:.9em}
+    td,th{padding:5px;border-bottom:1px solid #311;text-align:right}
+    td:first-child,th:first-child{text-align:left}
+    .math{font-size:.85em;line-height:1.7;white-space:pre-wrap;color:#c5b0b0}
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Cecil Configuration Tool</h1>
+    <div class="grid">
+      <div>
+        <div class="panel">
+          <h3>Configuration</h3>
+          <label for="importToken">Import token</label>
+          <input id="importToken" placeholder="e.g., B:0.5:50:0:1 or G:1:0:1">
+          <label for="distType">Distribution model</label>
+          <select id="distType"><option value="gamma">GammaSkew</option><option value="beta">BetaSkew</option></select>
+          <label for="weight">Difficulty / weight (higher = less volatile)</label>
+          <input type="number" id="weight" value="1" step="any">
+          <div id="mwGroup"><label for="maxWin">Max win</label><input type="number" id="maxWin" value="50" step="any"></div>
+          <label for="lossRate">Token loss rate (0 to 0.99)</label>
+          <input type="number" id="lossRate" value="0" step="0.05">
+          <label for="ev">Token target EV</label>
+          <input type="number" id="ev" value="1" step="0.01">
+          <label class="check"><input type="checkbox" id="cecilMode" checked> Cecil rules (0% loss, EV = HOUSE_EDGE)</label>
+          <label for="houseEdge">HOUSE_EDGE (+ shop modifier)</label>
+          <input type="number" id="houseEdge" value="0.98" step="0.01">
+          <label>Generated token</label>
+          <div class="token"><span id="tokenOutput"></span><button id="copy">Copy</button></div>
+        </div>
+        <div class="panel">
+          <h3>Probability calculator</h3>
+          <label for="targetX">Target multiplier</label>
+          <input type="number" id="targetX" value="10" step="any">
+          <div class="stat"><span>Chance of ≥ target</span><span class="value" id="resAbove"></span></div>
+          <div class="stat"><span>Chance of ≤ target</span><span class="value" id="resBelow"></span></div>
+          <div class="stat"><span>Loss rate applied (0x)</span><span class="value" id="resLoss"></span></div>
+          <div class="stat"><span>RTP applied</span><span class="value" id="resEV"></span></div>
+          <div class="stat"><span>Max payout (53-bit draw)</span><span class="value" id="resCeil"></span></div>
+        </div>
+      </div>
+      <div>
+        <div id="error"></div>
+        <div class="panel"><h3>Chance per payout range</h3><div class="chart"><canvas id="bars"></canvas></div></div>
+        <div class="panel">
+          <h3>Chance of paying at least x</h3>
+          <label class="check"><input type="checkbox" id="fullTail"> Extend to the 53-bit maximum</label>
+          <div class="chart"><canvas id="curve"></canvas></div>
+        </div>
+        <div class="panel">
+          <h3>Outcome table</h3>
+          <table><thead><tr><th>Payout</th><th>Chance</th><th>About 1 in</th></tr></thead><tbody id="rows"></tbody></table>
+        </div>
+        <div class="panel"><h3>The math</h3><div class="math" id="math"></div></div>
+      </div>
+    </div>
+  </div>
+  <script>
+    const $ = id => document.getElementById(id);
+    const DRAW_EPS = Math.pow(2, -53);
+    let barChart, curveChart;
+
+    function logGamma(z) {
+      if (z < 0.5) return Math.log(Math.PI / Math.sin(Math.PI * z)) - logGamma(1 - z);
+      const p = [0.99999999999980993,676.5203681218851,-1259.1392167224028,771.32342877765313,-176.61502916214059,12.507343278686905,-0.13857109526572012,9.9843695780195716e-6,1.5056327351493116e-7];
+      z -= 1;
+      let x = p[0];
+      for (let i = 1; i < 9; i++) x += p[i] / (z + i);
+      const t = z + 7.5;
+      return 0.5 * Math.log(2 * Math.PI) + (z + 0.5) * Math.log(t) - t + Math.log(x);
+    }
+
+    function gammaPQ(a, x) {
+      if (x <= 0) return [0, 1];
+      const front = Math.exp(a * Math.log(x) - x - logGamma(a));
+      if (x < a + 1) {
+        let term = 1 / a, sum = term;
+        for (let n = 1; n < 10000; n++) {
+          term *= x / (a + n);
+          sum += term;
+          if (term < sum * 1e-16) break;
+        }
+        const P = Math.min(1, sum * front);
+        return [P, 1 - P];
+      }
+      let b = x + 1 - a, c = 1e300, d = 1 / b, h = d;
+      for (let i = 1; i < 10000; i++) {
+        const an = -i * (i - a);
+        b += 2;
+        d = an * d + b;
+        if (Math.abs(d) < 1e-300) d = 1e-300;
+        c = b + an / c;
+        if (Math.abs(c) < 1e-300) c = 1e-300;
+        d = 1 / d;
+        h *= d * c;
+        if (Math.abs(d * c - 1) < 1e-15) break;
+      }
+      const Q = front * h;
+      return [1 - Q, Q];
+    }
+
+    function betaCF(x, a, b) {
+      const fix = v => Math.abs(v) < 1e-300 ? 1e-300 : v;
+      let c = 1, d = 1 / fix(1 - (a + b) * x / (a + 1)), h = d;
+      for (let m = 1; m < 10000; m++) {
+        let del;
+        for (const aa of [m * (b - m) * x / ((a + 2*m - 1) * (a + 2*m)), -(a + m) * (a + b + m) * x / ((a + 2*m) * (a + 2*m + 1))]) {
+          d = 1 / fix(1 + aa * d);
+          c = fix(1 + aa / c);
+          del = d * c;
+          h *= del;
+        }
+        if (Math.abs(del - 1) < 1e-15) break;
+      }
+      return h;
+    }
+
+    function betaPQ(x, a, b) {
+      if (x <= 0) return [0, 1];
+      if (x >= 1) return [1, 0];
+      const front = Math.exp(a * Math.log(x) + b * Math.log1p(-x) + logGamma(a + b) - logGamma(a) - logGamma(b));
+      if (x < (a + 1) / (a + b + 2)) {
+        const P = front * betaCF(x, a, b) / a;
+        return [P, 1 - P];
+      }
+      const Q = front * betaCF(1 - x, b, a) / b;
+      return [1 - Q, Q];
+    }
+
+    function buildModel() {
+      const type = $('distType').value, cecil = $('cecilMode').checked;
+      const w = parseFloat($('weight').value), mw = parseFloat($('maxWin').value);
+      const L = cecil ? 0 : parseFloat($('lossRate').value);
+      const ev = parseFloat($(cecil ? 'houseEdge' : 'ev').value);
+      if (!(w >= 1e-7 && w <= 10000)) return {error: 'Difficulty must be between 0.0000001 and 10000.'};
+      if (!(L >= 0 && L <= 0.99)) return {error: 'Loss rate must be between 0 and 0.99.'};
+      if (!(ev > 0)) return {error: 'Target EV must be above 0.'};
+      const win = 1 - L, m = {type, w, L, ev, win};
+      if (type === 'gamma') {
+        m.rate = w / ev;
+        m.cond = y => gammaPQ(w, m.rate * y * win);
+      } else {
+        if (!(mw > 0 && ev < mw * win)) return {error: 'BetaSkew needs target EV < max win × (1 − loss rate).'};
+        m.mw = mw;
+        m.calMax = mw * win;
+        m.alpha = ev / m.calMax * w;
+        m.beta = (1 - ev / m.calMax) * w;
+        m.cond = y => betaPQ(y / mw, m.alpha, m.beta);
+      }
+      m.above = y => y <= 0 ? 1 : win * m.cond(y)[1];
+      m.below = y => y < 0 ? 0 : L + win * m.cond(y)[0];
+
+      let lo = -20, hi = type === 'gamma' ? 40 : Math.log(mw);
+      for (let i = 0; i < 100; i++) {
+        const mid = (lo + hi) / 2;
+        if (m.cond(Math.exp(mid))[1] > DRAW_EPS / win) lo = mid;
+        else hi = mid;
+      }
+      m.ceil = Math.exp(hi);
+      return m;
+    }
+
+    const pct = p => p <= 0 ? '0%' : p < 1e-6 ? (p * 100).toExponential(2) + '%' : (p * 100).toPrecision(4) + '%';
+    const num = v => v.toLocaleString('en-US', {maximumFractionDigits: v < 10 ? 3 : 1});
+    const odds = p => p <= 0 ? 'never' : num(1 / p);
+
+    function buckets(m) {
+      const edges = [0,0.1,0.25,0.5,0.75,1,1.5,2,3,5,10,25,50,100,1000];
+      const top = m.type === 'beta' ? m.mw : Infinity;
+      const e = edges.filter(x => x < top);
+      e.push(top);
+      const out = [];
+      if (m.L > 0) out.push(['0x (forced loss)', m.L]);
+      for (let i = 0; i < e.length - 1; i++) {
+        const a = e[i], b = e[i + 1];
+        const p = m.above(a) - (b === Infinity ? 0 : m.above(b));
+        out.push([b === Infinity ? a + 'x and up' : a + '–' + +b.toFixed(4) + 'x', Math.max(0, p)]);
+      }
+      return out;
+    }
+
+    function makeChart(id, type, xTitle, yTitle, scales) {
+      const axis = (text, extra) => Object.assign({title: {display: true, text, color: '#8a7575'}, grid: {color: '#2a1212'}, ticks: {color: '#8a7575', maxTicksLimit: 12}}, extra);
+      return new Chart($(id), {
+        type,
+        data: {datasets: [{data: [], borderColor: '#ff2222', backgroundColor: '#ff222288', borderWidth: 2, pointRadius: 0}]},
+        options: {responsive: true, maintainAspectRatio: false, animation: false, plugins: {legend: {display: false}}, scales: {x: axis(xTitle, scales.x), y: axis(yTitle, scales.y)}}
+      });
+    }
+
+    function update() {
+      const beta = $('distType').value === 'beta', cecil = $('cecilMode').checked;
+      $('mwGroup').style.display = beta ? 'block' : 'none';
+      $('ev').disabled = $('lossRate').disabled = cecil;
+      $('houseEdge').disabled = !cecil;
+      const f = id => $(id).value;
+      $('tokenOutput').textContent = beta ? `B:${f('weight')}:${f('maxWin')}:${f('lossRate')}:${f('ev')}` : `G:${f('weight')}:${f('lossRate')}:${f('ev')}`;
+
+      const m = buildModel();
+      $('error').textContent = m.error || '';
+      if (m.error) {
+        ['resAbove','resBelow','resLoss','resEV','resCeil'].forEach(id => $(id).textContent = '--');
+        $('rows').innerHTML = '';
+        $('math').textContent = '';
+        for (const c of [barChart, curveChart]) if (c) { c.data.labels = []; c.data.datasets[0].data = []; c.update(); }
+        return;
+      }
+      const t = parseFloat($('targetX').value);
+      $('resAbove').textContent = t >= 0 ? pct(m.above(t)) : '--';
+      $('resBelow').textContent = t >= 0 ? pct(m.below(t)) : '--';
+      $('resLoss').textContent = pct(m.L);
+      $('resEV').textContent = pct(m.ev);
+      $('resCeil').textContent = num(m.ceil) + 'x';
+
+      const rows = buckets(m);
+      $('rows').innerHTML = rows.map(([n, p]) => `<tr><td>${n}</td><td>${pct(p)}</td><td>${odds(p)}</td></tr>`).join('');
+
+      const common = `Draw r in [0,1). If r < lossRate (${m.L}), payout = 0.\nOtherwise scaledR = (r − lossRate) / ${num(m.win)}\n\n`;
+      $('math').textContent = common + (beta
+        ? `CalibratedMaxWin = maxWin × winRate = ${num(m.calMax)}\nα = EV / CalibratedMaxWin × weight = ${m.alpha.toPrecision(5)}\nβ = (1 − EV / CalibratedMaxWin) × weight = ${m.beta.toPrecision(5)}\npayout = Beta⁻¹(α, β, scaledR) × CalibratedMaxWin / winRate\nHard cap = ${m.mw}x\n\nRTP = winRate × α/(α+β) × CalibratedMaxWin / winRate = ${m.ev}`
+        : `shape = weight = ${m.w}\nrate  = B = weight / EV = ${m.rate.toPrecision(5)}\npayout = Gamma⁻¹(shape, rate, scaledR) / winRate\nNo theoretical cap\n\nRTP = winRate × (shape / rate) / winRate = ${m.ev}`);
+
+      if (!barChart) return;
+      barChart.data.labels = rows.map(r => r[0]);
+      barChart.data.datasets[0].data = rows.map(r => r[1] * 100);
+      barChart.update();
+
+      let lo = 0, hi = m.ceil;
+      for (let i = 0; i < 60; i++) {
+        const mid = (lo + hi) / 2;
+        if (m.cond(mid)[1] > 1e-4) lo = mid;
+        else hi = mid;
+      }
+      const max = $('fullTail').checked ? m.ceil : Math.max(hi, 0.01);
+      const pts = [];
+      for (let i = 0; i <= 300; i++) {
+        const x = max * i / 300, p = m.above(x);
+        if (p > 0) pts.push({x, y: p * 100});
+      }
+      curveChart.data.datasets[0].data = pts;
+      curveChart.options.scales.x.max = max;
+      curveChart.update();
+    }
+
+    function importToken() {
+      const p = $('importToken').value.trim().split(':'), type = p[0].toUpperCase();
+      if (type === 'B' && p.length === 5) {
+        $('distType').value = 'beta';
+        [$('weight').value, $('maxWin').value, $('lossRate').value, $('ev').value] = p.slice(1);
+      } else if (type === 'G' && p.length === 4) {
+        $('distType').value = 'gamma';
+        [$('weight').value, $('lossRate').value, $('ev').value] = p.slice(1);
+      }
+      update();
+    }
+
+    window.onload = () => {
+      if (window.Chart) {
+        barChart = makeChart('bars', 'bar', 'Payout range', 'Chance (%)', {x: {}, y: {beginAtZero: true}});
+        curveChart = makeChart('curve', 'line', 'Payout (x)', 'Chance (%), log scale', {x: {type: 'linear', min: 0}, y: {type: 'logarithmic'}});
+      } else {
+        document.querySelectorAll('.chart').forEach(el => el.textContent = 'Chart.js failed to load. The numbers below still work.');
+      }
+      document.querySelectorAll('input,select').forEach(el => el.addEventListener('input', el.id === 'importToken' ? importToken : update));
+      $('copy').onclick = () => navigator.clipboard.writeText($('tokenOutput').textContent);
+      update();
+    };
+  </script>
+</body>
+</html>
